@@ -23,7 +23,9 @@ export function validUrl(value: unknown): value is string {
 function run(url: string, quality: string, job: Job): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn("yt-dlp", [
-      "--no-config", "--newline", "--progress", "--no-warnings", "--yes-playlist", "--playlist-end", "100",
+      "--no-config", "--newline", "--progress", "--js-runtimes", "node",
+      "--retries", "2", "--fragment-retries", "2", "--extractor-retries", "2",
+      "--format", "bestaudio/best", "--yes-playlist", "--playlist-end", "100",
       "--extract-audio", "--audio-format", "mp3", "--audio-quality", quality + "K", "--no-overwrites",
       "--progress-template", "download:DYM_PROGRESS:%(progress._percent_str)s",
       "--print", "before_dl:DYM_TITLE:%(title)s",
@@ -44,7 +46,17 @@ function run(url: string, quality: string, job: Job): Promise<void> {
     });
     child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-4000); });
     child.on("error", error => reject(new Error(error.message.includes("ENOENT") ? "yt-dlp est introuvable. Vérifie ton PATH." : error.message)));
-    child.on("close", code => code === 0 ? resolve() : reject(new Error(stderr.trim() || "Échec de yt-dlp. Vérifie aussi FFmpeg.")));
+    child.on("close", code => {
+      if (code === 0) { resolve(); return; }
+      const lines = stderr.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      const lastError = [...lines].reverse().find(line => line.includes("ERROR:")) ?? lines.at(-1);
+      const detail = lastError?.replace(/^.*?ERROR:\s*/, "").slice(0, 500);
+      if (stderr.includes("403") || stderr.includes("Forbidden")) {
+        reject(new Error("YouTube refuse le téléchargement (HTTP 403). Mets yt-dlp à jour et vérifie que Node.js est accessible. " + (detail ?? "")));
+      } else {
+        reject(new Error(detail || "Échec de yt-dlp. Vérifie aussi FFmpeg."));
+      }
+    });
   });
 }
 
