@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { jobs, publicJob, startJob, validUrl } from "@/lib/jobs";
+import { jobs, publicJob, startJob, validUrl } from "../../../lib/jobs";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
