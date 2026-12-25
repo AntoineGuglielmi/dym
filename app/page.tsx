@@ -68,11 +68,11 @@ export default function Home() {
           <button type="submit" disabled={busy || count === 0}>{busy ? "Conversion en cours…" : "Télécharger les MP3"}</button>
         </form>
         {job && <section className="progress-panel" aria-label="Avancement de la conversion">
-          <div className="progress-heading"><strong>{job.phase}</strong><span>Lien {job.index} / {job.total}</span></div>
+          <div className="progress-heading"><strong>{job.phase}</strong><span>Pistes terminées : {job.index} / {job.total}</span></div>
           {job.title && <p className="track-title">{job.title}</p>}
           {job.state === "ready" ? <div className="progress-track"><div className="progress-fill" style={{ width: "100%" }} /></div>
             : job.state === "running" && (job.percent !== null
-              ? <><div className="progress-track" role="progressbar" aria-label="Téléchargement de la piste" aria-valuenow={job.percent} aria-valuemin={0} aria-valuemax={100}><div className="progress-fill" style={{ width: job.percent + "%" }} /></div><small>Piste en cours : {Math.round(job.percent)} %</small></>
+              ? <><div className="progress-track" role="progressbar" aria-label="Téléchargement de la piste" aria-valuenow={job.percent} aria-valuemin={0} aria-valuemax={100}><div className="progress-fill" style={{ width: job.percent + "%" }} /></div><small>Progression globale : {Math.round(job.percent)} %</small></>
               : <div className="progress-track" role="progressbar" aria-label={job.phase}><div className="progress-indeterminate" /></div>)}
         </section>}
         <div className="status-message" role="status" aria-live="polite">{message}</div>
