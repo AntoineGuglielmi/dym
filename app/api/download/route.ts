@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
 import { jobs, publicJob, startJob, validUrl } from "../../../lib/jobs";
-import { readdir } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { Readable } from "node:stream";
-import archiver from "archiver";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,15 +26,16 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const job = jobs.get(params.get("id") ?? "");
   if (!job) return NextResponse.json({ error: "Tâche introuvable." }, { status: 404 });
-  if (params.get("zip") !== "1") return NextResponse.json(publicJob(job), { headers: { "Cache-Control": "no-store" } });
-  if (job.state !== "ready") return NextResponse.json({ error: "Archive indisponible." }, { status: 409 });
-  const files = (await readdir(job.dir)).filter(f => f.endsWith(".mp3"));
-  const archive = archiver("zip", { zlib: { level: 0 } });
-  archive.on("error", error => archive.destroy(error));
-  for (const file of files) archive.file(path.join(job.dir, file), { name: file });
-  const stream = Readable.toWeb(archive) as ReadableStream<Uint8Array>;
-  void archive.finalize().catch(error => archive.destroy(error));
-  return new Response(stream, { headers: {
-    "Content-Type": "application/zip", "Content-Disposition": 'attachment; filename="dym-audio.zip"', "Cache-Control": "no-store"
+  if (params.get("files") !== "1" && !params.has("file")) return NextResponse.json(publicJob(job), { headers: { "Cache-Control": "no-store" } });
+  if (job.state !== "ready") return NextResponse.json({ error: "Fichiers indisponibles." }, { status: 409 });
+  const files = (await readdir(job.dir)).filter(f => f.endsWith(".mp3")).sort();
+  if (params.get("files") === "1") return NextResponse.json({ files }, { headers: { "Cache-Control": "no-store" } });
+  const name = params.get("file");
+  if (!name || !files.includes(name)) return NextResponse.json({ error: "Fichier introuvable." }, { status: 404 });
+  const data = await readFile(path.join(job.dir, name));
+  return new Response(new Uint8Array(data), { headers: {
+    "Content-Type": "audio/mpeg",
+    "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(name).replace(/['()*]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase()),
+    "Cache-Control": "no-store"
   } });
 }
