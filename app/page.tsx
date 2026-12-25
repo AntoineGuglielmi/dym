@@ -33,15 +33,13 @@ export default function Home() {
         setJob(current);
       }
       if (current.state === "error") throw new Error(current.error || "La conversion a échoué.");
-      setMessage("Récupération de l’archive…");
-      const response = await fetch("/api/download?zip=1&id=" + encodeURIComponent(current.id));
-      if (!response.ok) throw new Error("Impossible de récupérer l’archive.");
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
-      link.href = url; link.download = "dym-audio.zip"; link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      setMessage("Archive prête. Le téléchargement a démarré.");
+      link.href = "/api/download?zip=1&id=" + encodeURIComponent(current.id);
+      link.download = "dym-audio.zip";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setMessage("Archive prête. Le téléchargement a été demandé au navigateur.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Erreur inattendue.");
     } finally { setBusy(false); }
