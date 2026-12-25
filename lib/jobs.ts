@@ -71,7 +71,7 @@ export async function startJob(urls: string[], quality: string) {
         await run(url, quality, job);
       }
       if (!(await readdir(dir)).some(f => f.endsWith(".mp3"))) throw new Error("Aucun fichier MP3 produit.");
-      job.phase = "Archive prête"; job.state = "ready";
+      job.phase = "MP3 prêts"; job.state = "ready";
     } catch (error) {
       job.state = "error"; job.error = error instanceof Error ? error.message : "Erreur inattendue.";
       await rm(dir, { recursive: true, force: true });
