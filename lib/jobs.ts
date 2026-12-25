@@ -25,7 +25,7 @@ function run(url: string, quality: string, job: Job): Promise<void> {
     const child = spawn("yt-dlp", [
       "--no-config", "--newline", "--progress", "--js-runtimes", "node",
       "--retries", "2", "--fragment-retries", "2", "--extractor-retries", "2",
-      "--format", "bestaudio/best", "--yes-playlist", "--playlist-end", "100",
+      "--format", "bestaudio/best", "--no-playlist",
       "--extract-audio", "--audio-format", "mp3", "--audio-quality", quality + "K", "--no-overwrites",
       "--progress-template", "download:DYM_PROGRESS:%(progress._percent_str)s",
       "--print", "before_dl:DYM_TITLE:%(title)s",
@@ -37,11 +37,11 @@ function run(url: string, quality: string, job: Job): Promise<void> {
       pending += chunk.toString();
       const lines = pending.split(/\r?\n/); pending = lines.pop() ?? "";
       for (const line of lines) {
-        if (line.startsWith("DYM_TITLE:")) { job.title = line.slice(10); job.phase = "Téléchargement"; job.percent = 0; }
+        if (line.startsWith("DYM_TITLE:")) { /* Track progress is aggregated at job level. */ }
         else if (line.startsWith("DYM_PROGRESS:")) {
           const n = parseFloat(line.slice(13).trim());
-          if (Number.isFinite(n)) { job.phase = "Téléchargement"; job.percent = Math.max(0, Math.min(100, n)); }
-        } else if (line.startsWith("DYM_CONVERT")) { job.phase = "Conversion MP3"; job.percent = null; }
+          if (Number.isFinite(n)) { /* Per-track progress is not a global percentage. */ }
+        } else if (line.startsWith("DYM_CONVERT")) { /* Conversion runs in parallel. */ }
       }
     });
     child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-4000); });
@@ -60,18 +60,56 @@ function run(url: string, quality: string, job: Job): Promise<void> {
   });
 }
 
+// Resolve playlists once, then process individual videos with bounded concurrency.
+function expand(url: string): Promise<string[]> {
+  return new Promise((resolve, reject) => {
+    const child = spawn("yt-dlp", [
+      "--no-config", "--js-runtimes", "node", "--flat-playlist",
+      "--skip-download", "--print", "%(id)s", "--yes-playlist", "--", url
+    ], { stdio: ["ignore", "pipe", "pipe"] });
+    let output = "", errors = "";
+    child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString(); });
+    child.stderr.on("data", (chunk: Buffer) => { errors = (errors + chunk.toString()).slice(-2000); });
+    child.on("error", reject);
+    child.on("close", code => {
+      if (code !== 0) { reject(new Error(errors.trim() || "Impossible de lire la playlist.")); return; }
+      const ids = output.split(/\\r?\\n/).map(x => x.trim()).filter(x => /^[a-zA-Z0-9_-]{11}$/.test(x));
+      if (!ids.length) { reject(new Error("Aucune vidéo trouvée.")); return; }
+      resolve(ids.map(id => "https://www.youtube.com/watch?v=" + id));
+    });
+  });
+}
+
 export async function startJob(urls: string[], quality: string) {
   const dir = await mkdtemp(path.join(tmpdir(), "dym-"));
-  const job: Job = { id: randomUUID(), state: "running", index: 0, total: urls.length, phase: "Préparation", percent: null, title: "", dir };
+  const job: Job = { id: randomUUID(), state: "running", index: 0, total: urls.length, phase: "Analyse des liens / playlists", percent: null, title: "", dir };
   jobs.set(job.id, job);
   void (async () => {
     try {
-      for (const url of urls) {
-        job.index++; job.phase = "Analyse du lien / playlist"; job.percent = null; job.title = "";
-        await run(url, quality, job);
+      const tracks: string[] = [];
+      for (const url of urls) tracks.push(...await expand(url));
+      const queue = [...new Set(tracks)];
+      job.total = queue.length;
+      job.index = 0;
+      job.phase = "Téléchargement et conversion en parallèle";
+      job.percent = 0;
+      let next = 0, completed = 0;
+      const errors: string[] = [];
+      async function worker() {
+        while (next < queue.length) {
+          const url = queue[next++];
+          try { await run(url, quality, job); }
+          catch (error) { errors.push(error instanceof Error ? error.message : "Erreur de téléchargement."); }
+          completed++;
+          job.index = completed;
+          job.percent = Math.round(completed / queue.length * 100);
+        }
       }
-      if (!(await readdir(dir)).some(f => f.endsWith(".mp3"))) throw new Error("Aucun fichier MP3 produit.");
-      job.phase = "MP3 prêts"; job.state = "ready";
+      await Promise.all(Array.from({ length: Math.min(3, queue.length) }, () => worker()));
+      if (!(await readdir(dir)).some(f => f.endsWith(".mp3"))) throw new Error(errors[0] || "Aucun fichier MP3 produit.");
+      job.phase = errors.length ? `MP3 prêts (${errors.length} échec(s))` : "MP3 prêts";
+      if (errors.length) job.error = errors[0];
+      job.state = "ready";
     } catch (error) {
       job.state = "error"; job.error = error instanceof Error ? error.message : "Erreur inattendue.";
       await rm(dir, { recursive: true, force: true });
