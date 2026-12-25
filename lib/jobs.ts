@@ -1,0 +1,77 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+
+type Job = {
+  id: string; state: "running" | "ready" | "error"; index: number; total: number;
+  phase: string; percent: number | null; title: string; error?: string; dir: string;
+};
+const globalJobs = globalThis as typeof globalThis & { dymJobs?: Map<string, Job> };
+export const jobs = globalJobs.dymJobs ??= new Map<string, Job>();
+
+export function validUrl(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > 2048) return false;
+  try {
+    const u = new URL(value);
+    return u.protocol === "https:" && !u.username && !u.password && !u.port &&
+      ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"].includes(u.hostname);
+  } catch { return false; }
+}
+
+function run(url: string, quality: string, job: Job): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn("yt-dlp", [
+      "--no-config", "--newline", "--no-warnings", "--yes-playlist", "--playlist-end", "100",
+      "--extract-audio", "--audio-format", "mp3", "--audio-quality", quality + "K", "--no-overwrites",
+      "--progress-template", "download:DYM_PROGRESS:%(progress._percent_str)s",
+      "--print", "before_dl:DYM_TITLE:%(title)s",
+      "--print", "post_process:DYM_CONVERT",
+      "--no-simulate", "-o", path.join(job.dir, "%(title).120B [%(id)s].%(ext)s"), "--", url
+    ], { stdio: ["ignore", "pipe", "pipe"] });
+    let pending = "", stderr = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      pending += chunk.toString();
+      const lines = pending.split(/\r?\n/); pending = lines.pop() ?? "";
+      for (const line of lines) {
+        if (line.startsWith("DYM_TITLE:")) { job.title = line.slice(10); job.phase = "Téléchargement"; job.percent = 0; }
+        else if (line.startsWith("DYM_PROGRESS:")) {
+          const n = parseFloat(line.slice(13).trim());
+          if (Number.isFinite(n)) { job.phase = "Téléchargement"; job.percent = Math.max(0, Math.min(100, n)); }
+        } else if (line.startsWith("DYM_CONVERT")) { job.phase = "Conversion MP3"; job.percent = null; }
+      }
+    });
+    child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-4000); });
+    child.on("error", error => reject(new Error(error.message.includes("ENOENT") ? "yt-dlp est introuvable. Vérifie ton PATH." : error.message)));
+    child.on("close", code => code === 0 ? resolve() : reject(new Error(stderr.trim() || "Échec de yt-dlp. Vérifie aussi FFmpeg.")));
+  });
+}
+
+export async function startJob(urls: string[], quality: string) {
+  const dir = await mkdtemp(path.join(tmpdir(), "dym-"));
+  const job: Job = { id: randomUUID(), state: "running", index: 0, total: urls.length, phase: "Préparation", percent: null, title: "", dir };
+  jobs.set(job.id, job);
+  void (async () => {
+    try {
+      for (const url of urls) {
+        job.index++; job.phase = "Analyse du lien / playlist"; job.percent = null; job.title = "";
+        await run(url, quality, job);
+      }
+      if (!(await readdir(dir)).some(f => f.endsWith(".mp3"))) throw new Error("Aucun fichier MP3 produit.");
+      job.phase = "Archive prête"; job.state = "ready";
+    } catch (error) {
+      job.state = "error"; job.error = error instanceof Error ? error.message : "Erreur inattendue.";
+      await rm(dir, { recursive: true, force: true });
+    } finally {
+      const timer = setTimeout(() => { jobs.delete(job.id); void rm(dir, { recursive: true, force: true }); }, 30 * 60 * 1000);
+      timer.unref();
+    }
+  })();
+  return job;
+}
+
+export function publicJob(job: Job) {
+  const { dir: _dir, ...status } = job;
+  return status;
+}
