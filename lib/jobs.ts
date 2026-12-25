@@ -73,7 +73,7 @@ function expand(url: string): Promise<string[]> {
     child.on("error", reject);
     child.on("close", code => {
       if (code !== 0) { reject(new Error(errors.trim() || "Impossible de lire la playlist.")); return; }
-      const ids = output.split(/\\r?\\n/).map(x => x.trim()).filter(x => /^[a-zA-Z0-9_-]{11}$/.test(x));
+      const ids = output.split(/\r?\n/).map(x => x.trim()).filter(x => /^[a-zA-Z0-9_-]{11}$/.test(x));
       if (!ids.length) { reject(new Error("Aucune vidéo trouvée.")); return; }
       resolve(ids.map(id => "https://www.youtube.com/watch?v=" + id));
     });
