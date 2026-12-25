@@ -23,7 +23,7 @@ export function validUrl(value: unknown): value is string {
 function run(url: string, quality: string, job: Job): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn("yt-dlp", [
-      "--no-config", "--newline", "--no-warnings", "--yes-playlist", "--playlist-end", "100",
+      "--no-config", "--newline", "--progress", "--no-warnings", "--yes-playlist", "--playlist-end", "100",
       "--extract-audio", "--audio-format", "mp3", "--audio-quality", quality + "K", "--no-overwrites",
       "--progress-template", "download:DYM_PROGRESS:%(progress._percent_str)s",
       "--print", "before_dl:DYM_TITLE:%(title)s",
