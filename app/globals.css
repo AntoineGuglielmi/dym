@@ -1,4 +1,4 @@
-@import "tailwindcss";
+@import 'tailwindcss';
 
 @theme {
   --color-background: #101114;
@@ -9,5 +9,13 @@
   --color-accent: #b6a1ff;
 }
 
-:root { color-scheme: dark; }
-body { margin: 0; background: var(--color-background); color: var(--color-foreground); font-family: system-ui, sans-serif; }
+:root {
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  background: var(--color-background);
+  color: var(--color-foreground);
+  font-family: system-ui, sans-serif;
+}
