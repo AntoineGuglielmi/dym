@@ -2,40 +2,49 @@
 
 import { useState } from "react";
 
+type Job = { id: string; state: "running" | "ready" | "error"; index: number; total: number; phase: string; percent: number | null; title: string; error?: string };
+
+async function readJob(response: Response): Promise<Job> {
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Erreur de conversion.");
+  return data as Job;
+}
+
 export default function Home() {
   const [urls, setUrls] = useState("");
   const [quality, setQuality] = useState("192");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [job, setJob] = useState<Job | null>(null);
   const count = urls.split(/\s+/).filter(Boolean).length;
 
   async function download(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setBusy(true);
-    setMessage("");
+    setBusy(true); setMessage(""); setJob(null);
     try {
-      const response = await fetch("/api/download", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+      let current = await readJob(await fetch("/api/download", {
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ urls: urls.split(/\s+/).filter(Boolean), quality }),
-      });
-      if (!response.ok) {
-        const error = await response.json() as { error?: string };
-        throw new Error(error.error || "La conversion a échoué.");
+      }));
+      setJob(current);
+      while (current.state === "running") {
+        await new Promise(resolve => setTimeout(resolve, 750));
+        current = await readJob(await fetch("/api/download?id=" + encodeURIComponent(current.id), { cache: "no-store" }));
+        setJob(current);
       }
+      if (current.state === "error") throw new Error(current.error || "La conversion a échoué.");
+      setMessage("Récupération de l’archive…");
+      const response = await fetch("/api/download?zip=1&id=" + encodeURIComponent(current.id));
+      if (!response.ok) throw new Error("Impossible de récupérer l’archive.");
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
-      link.href = url;
-      link.download = "dym-audio.zip";
-      link.click();
+      link.href = url; link.download = "dym-audio.zip"; link.click();
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
       setMessage("Archive prête. Le téléchargement a démarré.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Erreur inattendue.");
-    } finally {
-      setBusy(false);
-    }
+    } finally { setBusy(false); }
   }
 
   return (
@@ -53,8 +62,16 @@ export default function Home() {
             {[128, 192, 256, 320].map(q => <option key={q} value={q}>{q} kbps</option>)}
           </select>
           <button type="submit" disabled={busy || count === 0}>{busy ? "Conversion en cours…" : "Télécharger les MP3"}</button>
-          <div role="status" aria-live="polite">{message}</div>
         </form>
+        {job && <section className="progress-panel" aria-label="Avancement de la conversion">
+          <div className="progress-heading"><strong>{job.phase}</strong><span>Lien {job.index} / {job.total}</span></div>
+          {job.title && <p className="track-title">{job.title}</p>}
+          {job.state === "ready" ? <div className="progress-track"><div className="progress-fill" style={{ width: "100%" }} /></div>
+            : job.state === "running" && (job.percent !== null
+              ? <><div className="progress-track" role="progressbar" aria-label="Téléchargement de la piste" aria-valuenow={job.percent} aria-valuemin={0} aria-valuemax={100}><div className="progress-fill" style={{ width: job.percent + "%" }} /></div><small>Piste en cours : {Math.round(job.percent)} %</small></>
+              : <div className="progress-track" role="progressbar" aria-label={job.phase}><div className="progress-indeterminate" /></div>)}
+        </section>}
+        <div className="status-message" role="status" aria-live="polite">{message}</div>
       </section>
       <footer>Usage local · Télécharge uniquement les contenus que tu es autorisé à utiliser.</footer>
     </main>
